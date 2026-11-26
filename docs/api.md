@@ -13,9 +13,13 @@ curl -fsS http://localhost:3000/healthz
 
 首页和健康检查可直接访问。网页自带的解析接口全站共享每分钟 30 次的额度。程序接口使用 `Authorization: Bearer <API_KEY>`。程序请求体上限为 2 MiB，等待队列最多容纳 8 个任务，成功结果最多缓存 60 秒。
 
-## 生成图片
+## 构建与运行时代理
 
-如果部署网络对 X 使用代理或返回 Fake-IP，可在 `.env` 设置 `XEET_X_PROXY=http://代理地址:端口`，然后重新运行 `docker compose up -d`。地址须从容器内可达。这个可信代理只处理 X 和其固定媒体域名，其他链接通过带公网地址校验的直连访问。
+如果已经在 `.env` 配置了 `XEET_X_PROXY`，直接运行 `docker compose up -d --build` 即可。Compose 会将同一地址传给构建阶段的 `HTTP_PROXY` 和 `HTTPS_PROXY`，用于 npm 安装依赖、Git 获取上游源码和 curl 下载 Playground WASM。代理地址须从构建容器可达。如果代理运行在 NAS 上，请填写它监听的局域网地址。
+
+运行时，`XEET_X_PROXY` 用于访问 X 和固定媒体域名，其他链接通过带公网地址校验的直连访问。拉取 Docker 基础镜像使用 Docker 引擎自身的网络配置。
+
+## 生成图片
 
 下面的命令假设当前 shell 已设置 `API_KEY`。默认返回 JSON，把请求地址改为 `/api/v1/render?format=json` 效果相同。
 
