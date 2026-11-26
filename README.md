@@ -9,3 +9,5 @@ docker compose up -d --build
 ```
 
 打开 <http://localhost:3000/> 使用 Playground。程序调用方式、部署参数与验收步骤见 [部署与 API 文档](docs/api.md)。
+
+原项目: [xeet](https://github.com/rauchg/xeet)
