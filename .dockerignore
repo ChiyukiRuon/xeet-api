@@ -1,0 +1,5 @@
+.git
+.upstream
+.env
+node_modules
+public

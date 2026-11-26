@@ -1,0 +1,53 @@
+# 部署与调用
+
+## 部署
+
+需要 Docker 和 Compose。首次构建需要访问 npm、GitHub 和官方 Playground，以获取固定版本的源码和浏览器 WASM。构建脚本校验 WASM、胶水代码及字体包的组合摘要。容器运行时使用镜像内的资源。`post` 可离线渲染，`url` 模式以及 Playground 的联网解析需要能够访问 X、媒体和相关卡片站点。
+
+在根目录的 `.env` 中设置 `API_KEY`。可用 `openssl rand -hex 32` 生成。默认监听宿主机的 `127.0.0.1:3000`，可通过反向代理发布 HTTPS，或在 `.env` 中设置 `BIND_ADDRESS` 和 `PORT` 修改监听地址。渲染线程数由 `XEET_WORKERS` 控制，默认为 1，可选 1 至 8。每个线程各自加载引擎和字体。
+
+```sh
+docker compose up -d --build
+curl -fsS http://localhost:3000/healthz
+```
+
+首页和健康检查可直接访问。网页自带的解析接口全站共享每分钟 30 次的额度。程序接口使用 `Authorization: Bearer <API_KEY>`。程序请求体上限为 2 MiB，等待队列最多容纳 8 个任务，成功结果最多缓存 60 秒。
+
+## 生成图片
+
+如果部署网络对 X 使用代理或返回 Fake-IP，可在 `.env` 设置 `XEET_X_PROXY=http://代理地址:端口`，然后重新运行 `docker compose up -d`。地址须从容器内可达。这个可信代理只处理 X 和其固定媒体域名，其他链接通过带公网地址校验的直连访问。
+
+下面的命令假设当前 shell 已设置 `API_KEY`。默认返回 JSON，把请求地址改为 `/api/v1/render?format=json` 效果相同。
+
+```sh
+curl -sS http://localhost:3000/api/v1/render \
+    -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+    -d '{"post":{"text":"你好，世界 👋"},"options":{"width":390,"theme":"dark","dpr":2}}'
+```
+
+成功时 `data.image.mimeType` 为 `image/png`，`data.image.base64` 可解码为 PNG。直接保存图片时使用 `format=png`：
+
+```sh
+curl --fail -sS 'http://localhost:3000/api/v1/render?format=png' \
+    -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+    -d '{"post":{"text":"你好，世界 👋"}}' -o post.png
+```
+
+使用链接时将 `post` 替换为 `"url":"https://x.com/jack/status/20"`。两者必须且只能提供一个。`options` 支持 xeet 的 `width`、`dpr`、`theme`、`surface`、`fontScale` 和 `expanded`。[上游参数说明](https://github.com/rauchg/xeet#api)
+
+## 排版报告与错误
+
+`POST /api/v1/explain` 接受相同请求体，返回的 `data` 为排版报告，其中包括尺寸、行数和截断状态。所有 JSON 成功响应都有 `ok: true` 和 `error: null`。两种图片格式和排版接口使用同样的 JSON 错误结构：
+
+```json
+{
+    "ok": false,
+    "data": null,
+    "error": { "code": "INVALID_FORMAT", "message": "Unsupported response format" },
+    "requestId": "8a7283db-f223-4248-8286-c55b978a7c71"
+}
+```
+
+调用方先判断 HTTP 状态码，再读取响应体。常见状态包括 400 输入或格式错误、401 鉴权失败、413 超限、502 上游解析失败、503 队列已满和 504 超时。所有响应都带有 `X-Request-Id`，错误日志包含相同的标识。
+
+本地开发使用 Node.js 24、Git 和 curl。运行 `npm ci`、`npm run build`、`npm test`，然后设置 `API_KEY` 并运行 `npm start`。验收时先用上述本地帖子检查 JSON、PNG 和排版报告，再用实际部署网络测试一条有头像和配图的公开帖子。

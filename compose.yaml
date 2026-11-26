@@ -1,0 +1,10 @@
+services:
+    xeet:
+        build: .
+        restart: unless-stopped
+        ports:
+            - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
+        environment:
+            API_KEY: ${API_KEY:?Set API_KEY in .env}
+            XEET_WORKERS: ${XEET_WORKERS:-1}
+            XEET_X_PROXY: ${XEET_X_PROXY:-}
