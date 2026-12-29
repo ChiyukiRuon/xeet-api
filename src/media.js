@@ -54,7 +54,8 @@ export function collectMedia({ post, sources = [], attachments }, includeQuoted)
         if (seen.has(key)) return
         seen.add(key)
         result.push({
-            type: url ? item.type : 'image', width: item.width, height: item.height,
+            // Keep the source kind so clients can distinguish a poster from a standalone photo.
+            type: item.type, width: item.width, height: item.height,
             quoted: !!item.quoted, url, fallback, variants, duration: item.duration
         })
     }

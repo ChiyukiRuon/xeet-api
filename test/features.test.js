@@ -95,6 +95,18 @@ test('API and AstrBot translation, authenticated media and failure fallback', { 
     assert.equal(fallback.text.visible, 'fail')
 })
 
+test('poster-only videos and GIFs remain distinguishable from photos', () => {
+    const post = { media: [
+        { kind: 'video', data: 'video poster' },
+        { kind: 'gif', data: 'gif poster' },
+        { kind: 'image', data: 'photo' }
+    ] }
+    const media = collectMedia({ post }, false)
+    assert.deepEqual(media.map(item => item.type), ['video', 'gif', 'image'])
+    assert.equal(media[0].fallback, 'video poster')
+    assert.equal(post.media[0].data, 'video poster')
+})
+
 test('pick a playable size and match native X MP4s to their posters', () => {
     const item = { duration: 87, variants: [
         { bitrate: 25_128_000, url: '4k' }, { bitrate: 2_176_000, url: '720p' },
