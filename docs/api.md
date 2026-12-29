@@ -2,7 +2,17 @@
 
 ## 部署
 
-需要 Docker 和 Compose。首次构建需要访问 npm、GitHub 和官方 Playground，以获取固定版本的源码和浏览器 WASM。构建脚本校验 WASM、胶水代码及字体包的组合摘要。容器运行时使用镜像内的资源。`post` 可离线渲染，`url` 模式以及 Playground 的联网解析需要能够访问 X、媒体和相关卡片站点。
+需要 Docker 和 Compose。首次构建需要访问 npm 和 GitHub。浏览器 WASM 优先从本地缓存读取，缺失时从官方 Playground 下载。构建脚本校验 WASM、胶水代码及字体包的组合摘要。容器运行时使用镜像内的资源。`post` 可离线渲染，`url` 模式以及 Playground 的联网解析需要能够访问 X、媒体和相关卡片站点。
+
+若官方旧版资源返回 404，可从已有部署恢复相同版本的两个文件。以下命令在项目根目录执行，构建时仍会校验摘要。缓存不随 Git 分发。
+
+```sh
+bundle=0f4aecad2e6c084a
+mkdir -p "scripts/wasm/$bundle"
+for file in xeet_wasm.js xeet_wasm_bg.wasm; do
+    docker compose cp "xeet:/app/public/wasm/$bundle/$file" "scripts/wasm/$bundle/$file"
+done
+```
 
 在根目录的 `.env` 中设置 `API_KEY`。可用 `openssl rand -hex 32` 生成。默认监听宿主机的 `127.0.0.1:3000`，可通过反向代理发布 HTTPS，或在 `.env` 中设置 `BIND_ADDRESS` 和 `PORT` 修改监听地址。渲染线程数由 `XEET_WORKERS` 控制，默认为 1，可选 1 至 8。每个线程各自加载引擎和字体。
 
@@ -17,7 +27,13 @@ curl -fsS http://localhost:3000/healthz
 
 如果已经在 `.env` 配置了 `XEET_X_PROXY`，直接运行 `docker compose up -d --build` 即可。Compose 会将同一地址传给构建阶段的 `HTTP_PROXY` 和 `HTTPS_PROXY`，用于 npm 安装依赖、Git 获取上游源码和 curl 下载 Playground WASM。代理地址须从构建容器可达。如果代理运行在 NAS 上，请填写它监听的局域网地址。
 
-运行时，`XEET_X_PROXY` 用于访问 X 和固定媒体域名，其他链接通过带公网地址校验的直连访问。拉取 Docker 基础镜像使用 Docker 引擎自身的网络配置。
+运行时，`XEET_X_PROXY` 用于访问 X、固定媒体域名、官方 oEmbed 及启用后的 FxTwitter，其他链接通过带公网地址校验的直连访问。拉取 Docker 基础镜像使用 Docker 引擎自身的网络配置。
+
+## 推文解析回退
+
+当 X 返回的页面缺少推文数据（`404 not_found`）时，接口和 Playground 会尝试通过 X 官方 oEmbed 获取作者和正文。oEmbed 模式下配图可能只显示为链接。若官方接口也无法访问该帖子，会保留 404。上游异常返回 502，整体超时返回 504。
+
+如需在回退时优先获取头像和配图，在 `.env` 中设置 `XEET_FXTWITTER=true`，然后运行 `docker compose up -d`。此选项默认关闭。启用后，服务会先把公开推文 ID 发给第三方 `api.fxtwitter.com`，从 `pbs.twimg.com` 下载头像和最多四张配图或视频封面。若获取失败，再尝试官方 oEmbed。FxTwitter 查询最多尝试两次，分别等待 8 秒和 4 秒。中等尺寸配图获取失败时会尝试较小版本。开启此选项后，单次任务的总超时为 32 秒，临时回退到 oEmbed 的结果不缓存。原解析成功或直接传入 `post` 时不会调用备用接口。
 
 ## 生成图片
 

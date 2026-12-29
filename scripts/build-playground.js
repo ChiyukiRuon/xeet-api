@@ -22,6 +22,11 @@ if (!existsSync(source)) {
 if (git('rev-parse', 'HEAD') !== revision) throw new Error('Unexpected Playground source revision')
 await mkdir(wasm, { recursive: true })
 for (const file of ['xeet_wasm.js', 'xeet_wasm_bg.wasm']) {
+    const cached = `scripts/wasm/${bundle}/${file}`
+    if (existsSync(cached)) {
+        await cp(cached, `${wasm}/${file}`)
+        continue
+    }
     execFileSync('curl', ['--fail', '--location', '--retry', '3', '--output', `${wasm}/${file}`, `https://xeet-rs.vercel.app/wasm/${bundle}/${file}`], { stdio: 'inherit' })
 }
 await cp('node_modules/@xeet/core/wasm/fonts', `${wasm}/fonts`, { recursive: true })

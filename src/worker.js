@@ -5,10 +5,12 @@ import { loadXeet } from '@xeet/core/node'
 import { whatwgHost } from '@xeet/core/resolve'
 import ipaddr from 'ipaddr.js'
 import { Agent, ProxyAgent, fetch } from 'undici'
+import { resolvePost } from './resolve-post.js'
 
 const xeet = await loadXeet()
+const useFxTwitter = process.env.XEET_FXTWITTER === 'true'
 const xProxy = process.env.XEET_X_PROXY ? new ProxyAgent(process.env.XEET_X_PROXY) : null
-const xHosts = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 't.co', 'pbs.twimg.com', 'video.twimg.com', 'abs.twimg.com'])
+const xHosts = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'publish.x.com', 'api.fxtwitter.com', 't.co', 'pbs.twimg.com', 'video.twimg.com', 'abs.twimg.com'])
 function publicAddress(address) {
     if (ipaddr.process(address).range() !== 'unicast') throw new Error('Only public addresses are allowed')
 }
@@ -48,7 +50,7 @@ function networkHost(signal) {
 }
 
 async function run({ operation, body }) {
-    const signal = AbortSignal.timeout(20_000)
+    const signal = AbortSignal.timeout(useFxTwitter ? 32_000 : 20_000)
     const host = networkHost(signal)
     const options = body.options ?? {}
     const { width, dpr, surface } = options
@@ -57,17 +59,17 @@ async function run({ operation, body }) {
         if (operation === 'resolve-links') {
             const links = {}
             for (const url of body.urls) links[url] = await xeet.resolveLinks(url, { media: body.media !== false }, host)
-            return { links }
+            return { result: { links } }
         }
         if (operation === 'resolve') {
-            const { post, links, source, warnings } = await xeet.resolve(body.input, {
+            const { post, links, source, warnings, cacheMs } = await resolvePost(xeet, body.input, {
                 media: body.media !== false, width: body.width, dpr: body.dpr
-            }, host)
-            return { post, links, source, warnings, kind: source?.id ? 'url' : 'text' }
+            }, host, useFxTwitter)
+            return { result: { post, links, source, warnings, kind: source?.id ? 'url' : 'text' }, cacheMs }
         }
-        const post = body.post ?? (await xeet.resolve(body.url, settings, host)).post
-        if (operation === 'explain') return xeet.explain(post, options)
-        return xeet.renderPng(post, options)
+        const { post, cacheMs } = body.post ? { post: body.post } : await resolvePost(xeet, body.url, settings, host, useFxTwitter)
+        const result = operation === 'explain' ? xeet.explain(post, options) : xeet.renderPng(post, options)
+        return { result, cacheMs }
     } finally {
         if (signal.aborted) throw Object.assign(new Error('Upstream request timed out'), { status: 504, code: 'UPSTREAM_TIMEOUT' })
     }

@@ -65,12 +65,13 @@ async function execute(operation, body) {
     const key = digest(JSON.stringify([operation, body])).toString('hex')
     const hit = cache.get(key)
     if (hit && hit.expires > Date.now()) return hit.result
-    const result = await perform({ operation, body })
+    const { result, cacheMs = 60_000 } = await perform({ operation, body })
+    if (!cacheMs) return result
     const bytes = result instanceof Uint8Array ? result.byteLength : Buffer.byteLength(JSON.stringify(result))
     if (bytes <= 4 * 1024 * 1024) {
         if (cache.has(key)) cachedBytes -= cache.get(key).bytes
         cache.delete(key)
-        cache.set(key, { result, bytes, expires: Date.now() + 60_000 })
+        cache.set(key, { result, bytes, expires: Date.now() + cacheMs })
         cachedBytes += bytes
         while (cache.size > 64 || cachedBytes > 16 * 1024 * 1024) {
             const [oldKey, entry] = cache.entries().next().value
