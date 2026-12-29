@@ -4,6 +4,7 @@ import { readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { createPool } from './pool.js'
+import { getMedia, preview } from './preview.js'
 
 const workers = Number(process.env.XEET_WORKERS ?? 1)
 if (!Number.isInteger(workers) || workers < 1 || workers > 8) throw new Error('XEET_WORKERS must be 1..8')
@@ -104,6 +105,16 @@ const server = createServer(async (req, res) => {
             return file.pipe(res)
         }
         if (pathname === '/healthz' && req.method === 'GET') return json(200, { ready: true })
+        const media = /^\/api\/v1\/media\/([a-f0-9-]{36})\/(\d{1,2})$/.exec(pathname)
+        if (media) {
+            if (req.method !== 'GET') fail(405, 'METHOD_NOT_ALLOWED', 'Use GET')
+            if (!timingSafeEqual(credential, digest(req.headers.authorization ?? ''))) fail(401, 'UNAUTHORIZED', 'Invalid API key')
+            const controller = new AbortController()
+            res.once('close', () => controller.abort())
+            const file = await getMedia(media[1], Number(media[2]), searchParams, controller.signal)
+            res.writeHead(200, { 'Content-Type': file.mime, 'Content-Length': file.body.length, 'Cache-Control': 'private, no-store' })
+            return res.end(file.body)
+        }
         const playground = ['/_playground/resolve', '/_playground/resolve-links'].includes(pathname)
         if (!playground && !['/api/v1/render', '/api/v1/explain'].includes(pathname)) fail(404, 'NOT_FOUND', 'Unknown endpoint')
         if (req.method !== 'POST') {
@@ -128,15 +139,22 @@ const server = createServer(async (req, res) => {
             fail(400, 'INVALID_FORMAT', 'Unsupported response format')
         }
         const body = await readBody(req, 2 * 1024 * 1024)
-        validate(body)
-        const result = await execute(operation, body)
-        if (operation === 'explain') return json(200, result)
+        if (body.renderToken !== undefined) {
+            if (!object(body) || typeof body.renderToken !== 'string' || !body.renderToken || 'post' in body || 'url' in body) {
+                fail(400, 'INVALID_INPUT', 'Supply a render token alone with the translation')
+            }
+        } else validate(body)
+        const extended = body.translation !== undefined || body.includeMedia !== undefined || body.renderToken !== undefined
+        const { result, extra } = extended
+            ? await preview(operation, body, execute)
+            : { result: await execute(operation, body), extra: {} }
+        if (operation === 'explain') return json(200, { ...result, ...extra })
         const png = Buffer.from(result.buffer, result.byteOffset, result.byteLength)
         if (format === 'png') {
             res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' })
             return res.end(png)
         }
-        return json(200, { image: { mimeType: 'image/png', base64: png.toString('base64') } })
+        return json(200, { image: { mimeType: 'image/png', base64: png.toString('base64') }, ...extra })
     } catch (error) {
         const status = error.status ?? 500
         const code = error.code ?? 'INTERNAL_ERROR'

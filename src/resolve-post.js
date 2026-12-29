@@ -55,6 +55,13 @@ async function image(host, address, avatar = false) {
     }
 }
 
+function attachment(item) {
+    const type = item.type === 'photo' ? 'image' : item.type
+    const variants = (item.variants ?? []).filter(v => v.content_type === 'video/mp4')
+        .map(v => ({ url: v.url, bitrate: v.bitrate }))
+    return { type, url: item.url, width: item.width, height: item.height, variants, duration: item.duration }
+}
+
 async function fromFxTwitter(host, id, media) {
     const data = await readJson(host, 'https://api.fxtwitter.com/status/' + id, 'fxtwitter')
     const tweet = data?.tweet
@@ -65,7 +72,7 @@ async function fromFxTwitter(host, id, media) {
     if (Number.isSafeInteger(tweet.created_timestamp)) {
         post.createdAt = new Date(tweet.created_timestamp * 1000).toISOString()
     }
-    const items = (tweet.media?.all ?? []).slice(0, 4).filter(item =>
+    const items = (tweet.media?.all ?? []).slice(0, 20).filter(item =>
         ['photo', 'video', 'gif'].includes(item.type) &&
         Number.isInteger(item.width) && item.width > 0 && Number.isInteger(item.height) && item.height > 0
     )
@@ -75,21 +82,26 @@ async function fromFxTwitter(host, id, media) {
             kind: type === 'photo' ? 'image' : type, width, height
         }))
     }
+    const attachments = items.map(attachment)
     if (media) {
         const [avatar, ...images] = await Promise.all([
             image(host, tweet.author.avatar_url, true),
-            ...items.map(item => image(host, item.type === 'photo' ? item.url : item.thumbnail_url))
+            ...items.slice(0, 4).map(item => image(host, item.type === 'photo' ? item.url : item.thumbnail_url))
         ])
         if (avatar) author.avatar = avatar
         if (items.length) {
             post.media = post.media.filter((item, index) => {
                 item.data = images[index]
+                attachments[index].preview = !!item.data
                 return !!item.data
             })
             if (!post.media.length) return
         }
     }
-    return post
+    for (const item of (tweet.quote?.media?.all ?? []).slice(0, 4)) {
+        if (['photo', 'video', 'gif'].includes(item.type)) attachments.push({ ...attachment(item), quoted: true })
+    }
+    return { post, attachments, language: tweet.lang }
 }
 
 function paragraphText(node) {
@@ -125,15 +137,16 @@ export async function resolvePost(xeet, input, settings, host, useFxTwitter) {
         const id = statusUrl.exec(input.trim())?.[1]
         if (error.code !== 'not_found' || error.status !== 404 || !id) throw error
 
-        let post
+        let resolved
         if (useFxTwitter) {
             try {
-                post = await fromFxTwitter(host, id, settings.media)
+                resolved = await fromFxTwitter(host, id, settings.media)
             } catch (failure) {
                 console.warn(JSON.stringify({ resource: 'fxtwitter', reason: failure.name }))
             }
-            if (!post) console.warn(JSON.stringify({ fallback: 'oembed', reason: 'no_usable_post' }))
+            if (!resolved) console.warn(JSON.stringify({ fallback: 'oembed', reason: 'no_usable_post' }))
         }
+        let post = resolved?.post
         const provider = post ? 'FxTwitter' : 'X oEmbed'
         // Never let a transient text-only fallback mask a recovered image provider.
         const cacheMs = useFxTwitter && !post ? 0 : undefined
@@ -146,7 +159,7 @@ export async function resolvePost(xeet, input, settings, host, useFxTwitter) {
         }
         if (!post) throw error
         return {
-            post, cacheMs, links: {}, media: {}, warnings: ['Resolved via ' + provider],
+            ...resolved, post, cacheMs, links: {}, media: {}, warnings: ['Resolved via ' + provider],
             source: { id, url: 'https://x.com/i/status/' + id, appVersion: null, pinned: false }
         }
     }
