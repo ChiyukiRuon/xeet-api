@@ -87,6 +87,8 @@ TRANSLATION_TARGET=zh-CN
 
 `provider` 默认为 `api`。设置 `mode: "translated"` 仅显示译文。接口优先使用帖子语言标记，并通过字符特征识别中文、日文、韩文。仅有链接、提及和表情的内容会跳过翻译。译文由服务端配置的模型生成，发送前会将链接、提及、话题和常见表情替换为占位符。模型调用最多等待 20 秒，成功响应在内存中缓存 15 分钟。未配置模型或模型不可用时保留原卡片。
 
+翻译成功时，双语和仅译文卡片都会在译文上方显示模型名，例如「由 gpt-4.1-mini 翻译自日语」。原文语言未知时显示目标语言。API 优先读取模型响应中的 `model`，缺失时使用 `TRANSLATION_MODEL`。DeepSeek 模型在 PNG 中显示随服务打包的标志，空间不足时改用「DeepSeek」文字。`/api/v1/explain` 使用文字表示标志。JSON 响应的 `data.translation.model` 保留具体模型名，`data.translation.text` 只包含译文。
+
 ### 由 AstrBot 翻译
 
 插件选择 `astrbot` 时，API 无需配置翻译模型。首次请求返回原卡片。如果 `data.translation.status` 为 `pending`，将 `data.translation.input` 交给模型并保留形如 `⟦1⟧` 的占位符。再向相同接口提交以下 JSON，对已解析的帖子重绘，省去重复抓取。
@@ -94,11 +96,11 @@ TRANSLATION_TARGET=zh-CN
 ```json
 {
     "renderToken": "使用上次响应中的 data.renderToken",
-    "translation": { "text": "早上好！⟦1⟧" }
+    "translation": { "text": "早上好！⟦1⟧", "model": "deepseek-chat" }
 }
 ```
 
-翻译状态还包括 `translated`、`skipped`、`unavailable`。客户端应始终保留首次请求的卡片，以便在模型调用或重绘失败时继续发送。需要翻译状态或临时地址时请用 JSON 格式。
+`translation.model` 是可选的公开模型名，限 128 个字符以内的单行文本。省略时保留原有排版。翻译状态还包括 `translated`、`skipped`、`unavailable`。客户端应始终保留首次请求的卡片，以便在模型调用或重绘失败时继续发送。需要翻译状态或临时地址时请用 JSON 格式。
 
 ### 下载媒体
 

@@ -13,6 +13,12 @@ function languageName(code) {
     }
 }
 
+function modelName(value) {
+    if (typeof value !== 'string') return
+    const name = value.trim()
+    if (name && name.length <= 128 && !/[\p{C}\p{Zl}\p{Zp}@#]|:\/\//u.test(name)) return name
+}
+
 export function translationPlan(text, language, config) {
     const target = config.target || process.env.TRANSLATION_TARGET || 'zh-CN'
     if (!languageCode.test(target)) throw Object.assign(new Error('Invalid target language'), { status: 400, code: 'INVALID_INPUT' })
@@ -38,7 +44,7 @@ export async function translate(plan) {
     if (!base || !model) return null
     const id = createHash('sha256').update(JSON.stringify([base, model, plan.target, plan.input])).digest('hex')
     const hit = cache.get(id)
-    if (hit && hit.expires > Date.now()) return hit.text
+    if (hit && hit.expires > Date.now()) return hit.translation
     const response = await fetch(base.replace(/\/+$/, '') + '/chat/completions', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000),
         headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
@@ -55,14 +61,16 @@ export async function translate(plan) {
         await response.body?.cancel()
         return null
     }
-    const text = (await response.json()).choices?.[0]?.message?.content
+    const data = await response.json()
+    const text = data.choices?.[0]?.message?.content
     if (typeof text !== 'string' || !text.trim() || text.length > 24000) return null
+    const translation = { text, model: modelName(data.model) ?? modelName(model) }
     if (cache.size >= 128) cache.delete(cache.keys().next().value)
-    cache.set(id, { text, expires: Date.now() + 900_000 })
-    return text
+    cache.set(id, { translation, expires: Date.now() + 900_000 })
+    return translation
 }
 
-export function applyTranslation(post, plan, output) {
+export function applyTranslation(post, plan, output, model) {
     if (typeof output !== 'string' || !output.trim() || output.length > 24000) return
     const used = new Set()
     const text = output.trim().replace(/⟦(\d+)⟧/g, (marker, n) => {
@@ -71,7 +79,20 @@ export function applyTranslation(post, plan, output) {
     })
     if (used.size !== plan.tokens.length || plan.tokens.some((_, i) => !used.has(i + 1))) return
     if (text === post.text.trim()) return
-    const label = plan.source ? '翻译自' + languageName(plan.source) : languageName(plan.target) + '译文'
-    const content = plan.mode === 'translated' ? text : post.text.trimEnd() + '\n\n' + label + '\n' + text
-    return { post: { ...post, text: content }, text }
+    const bilingual = plan.mode !== 'translated'
+    const prefix = bilingual ? post.text.trimEnd() + '\n\n' : ''
+    const name = modelName(model)
+    const deepSeek = name && /(?:^|[^a-z0-9])deepseek(?:$|[^a-z]|[vr]\d)/i.test(name)
+    const source = plan.source && languageName(plan.source)
+    let label = ''
+    if (name) {
+        const direction = source ? '翻译自' + source : '翻译为' + languageName(plan.target)
+        label = '由 ' + (deepSeek ? 'DeepSeek' : name) + ' ' + direction + '\n'
+    } else if (bilingual) {
+        label = (source ? '翻译自' + source : languageName(plan.target) + '译文') + '\n'
+    }
+    return {
+        post: { ...post, text: prefix + label + text }, text, model: name,
+        logoOffset: deepSeek ? prefix.length + '由 '.length : undefined
+    }
 }

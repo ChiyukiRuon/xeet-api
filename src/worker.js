@@ -7,7 +7,7 @@ import { networkHost } from './network.js'
 const xeet = await loadXeet()
 const useFxTwitter = process.env.XEET_FXTWITTER === 'true'
 
-async function run({ operation, body }) {
+async function run({ operation, body, logoOffset }) {
     const signal = AbortSignal.timeout(useFxTwitter ? 32_000 : 20_000)
     const host = networkHost(signal)
     const options = body.options ?? {}
@@ -31,7 +31,17 @@ async function run({ operation, body }) {
             return { result: { post, sources, attachments, language }, cacheMs }
         }
         const { post, cacheMs } = body.post ? { post: body.post } : await resolvePost(xeet, body.url, settings, host, useFxTwitter)
-        const result = operation === 'explain' ? xeet.explain(post, options) : xeet.renderPng(post, options)
+        if (operation === 'explain') return { result: xeet.explain(post, options), cacheMs }
+        let result
+        if (logoOffset !== undefined) {
+            try {
+                const { renderDeepSeek } = await import('./deepseek.js')
+                result = await renderDeepSeek(xeet, post, options, logoOffset)
+            } catch {
+                // A logo failure should never discard a valid translation.
+            }
+        }
+        result ??= xeet.renderPng(post, options)
         return { result, cacheMs }
     } finally {
         if (signal.aborted) throw Object.assign(new Error('Upstream request timed out'), { status: 504, code: 'UPSTREAM_TIMEOUT' })

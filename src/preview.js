@@ -73,9 +73,9 @@ export async function preview(operation, body, execute) {
             extra.renderToken = token
         } else if (!plan.skip && !pending) {
             try {
-                const output = saved ? config.text : await translate(plan)
-                translated = applyTranslation(post, plan, output)
-                info.status = translated ? 'translated' : output === plan.input ? 'skipped' : 'unavailable'
+                const output = saved ? config : await translate(plan)
+                translated = applyTranslation(post, plan, output?.text, output?.model)
+                info.status = translated ? 'translated' : output?.text === plan.input ? 'skipped' : 'unavailable'
             } catch {
                 info.status = 'unavailable'
             }
@@ -84,8 +84,11 @@ export async function preview(operation, body, execute) {
     }
     if (translated) {
         try {
-            const result = await execute(operation, { post: translated.post, options: { ...options, expanded: true } })
+            const result = await execute(operation, {
+                post: translated.post, options: { ...options, expanded: true }
+            }, translated.logoOffset)
             extra.translation.text = translated.text
+            if (translated.model) extra.translation.model = translated.model
             return { result, extra }
         } catch (error) {
             if (error.code === 'BUSY') throw error

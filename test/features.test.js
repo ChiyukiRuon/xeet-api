@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
+import sharp from 'sharp'
 import { collectMedia, nativeSources, videoCandidates } from '../src/media.js'
 import { applyTranslation, translationPlan } from '../src/translation.js'
 
@@ -16,6 +17,21 @@ test('language detection and placeholder preservation', () => {
     assert.equal(applyTranslation(post, plan, '你好'), undefined)
     const output = applyTranslation(post, plan, '你好 ⟦1⟧ ⟦2⟧ ⟦3⟧')
     assert.equal(output.post.text, post.text + '\n\n翻译自日语\n你好 @you #hello 🌟')
+})
+
+test('model credits preserve legacy labels, original text and translation-only mode', () => {
+    const post = { text: 'DeepSeek こんにちは' }
+    const plan = translationPlan(post.text, 'ja', {})
+    const result = applyTranslation(post, plan, '你好', 'vendor/DeepSeek-V3.2')
+    assert.equal(result.post.text, post.text + '\n\n由 DeepSeek 翻译自日语\n你好')
+    assert.equal(result.logoOffset, result.post.text.lastIndexOf('DeepSeek'))
+    assert.equal(result.text, '你好')
+    assert.equal(applyTranslation(post, plan, '你好', 'bad\nname').post.text, post.text + '\n\n翻译自日语\n你好')
+    const only = { ...plan, mode: 'translated' }
+    assert.equal(applyTranslation(post, only, '你好').post.text, '你好')
+    assert.equal(applyTranslation(post, only, '你好', 'gpt-4.1-mini').post.text, '由 gpt-4.1-mini 翻译自日语\n你好')
+    const unknown = { ...only, source: null, target: 'en' }
+    assert.equal(applyTranslation(post, unknown, 'Hello', 'model').post.text, '由 model 翻译为英语\nHello')
 })
 
 test('keep attachment order, reject foreign URLs and exclude quoted media by default', () => {
@@ -43,7 +59,8 @@ test('API and AstrBot translation, authenticated media and failure fallback', { 
             res.writeHead(503)
             return res.end()
         }
-        res.end(JSON.stringify({ choices: [{ message: { content: '你好 ⟦1⟧' } }] }))
+        const model = captured.messages[1].content.startsWith('Hello') ? 'deepseek-chat' : undefined
+        res.end(JSON.stringify({ model, choices: [{ message: { content: '你好 ⟦1⟧' } }] }))
     })
     llm.listen(0, '127.0.0.1')
     await once(llm, 'listening')
@@ -69,17 +86,24 @@ test('API and AstrBot translation, authenticated media and failure fallback', { 
     const post = { text: 'Hello @you', media: [{ kind: 'image', width: 200, height: 80, data: sample.image.base64 }] }
     const translation = { enabled: true }
     const report = await call({ post, translation }, 'explain')
-    assert.match(report.text.visible, /Hello @you[\s\S]*你好 @you/)
+    assert.match(report.text.visible, /Hello @you\n\n由 DeepSeek 翻译为.+\n你好 @you/)
     assert.equal(report.attachment.shown, 'media')
     assert.equal(captured.url, '/v1/chat/completions')
     assert.equal(captured.auth, 'Bearer fixture')
     assert.equal(captured.messages[1].content, 'Hello ⟦1⟧')
     const translated = await call({ post, translation, includeMedia: true })
     assert.equal(translated.translation.status, 'translated')
+    assert.equal(translated.translation.model, 'deepseek-chat')
+    assert.equal(translated.translation.text, '你好 @you')
+    const pixels = await sharp(Buffer.from(translated.image.base64, 'base64')).removeAlpha().raw().toBuffer()
+    assert.ok(pixels.includes(Buffer.from([0x4d, 0x6b, 0xfe])), 'expected the blue SVG wordmark')
+    const plain = await call({ post: { ...post, text: report.text.visible }, options: { expanded: true } })
+    assert.notEqual(plain.image.base64, translated.image.base64)
     assert.equal(calls, 1)
     const result = await call({ post, translation: { enabled: true, provider: 'astrbot' }, includeMedia: true })
     assert.equal(result.translation.input, 'Hello ⟦1⟧')
-    const edited = await call({ renderToken: result.renderToken, translation: { text: '你好 ⟦1⟧' } })
+    const edited = await call({ renderToken: result.renderToken, translation: { text: '你好 ⟦1⟧', model: 'deepseek-chat' } })
+    assert.equal(edited.translation.model, 'deepseek-chat')
     assert.equal(edited.image.base64, translated.image.base64)
     assert.notEqual(result.image.base64, edited.image.base64)
     const mediaUrl = origin + edited.media[0].url
@@ -92,7 +116,21 @@ test('API and AstrBot translation, authenticated media and failure fallback', { 
     assert.equal(calls, 1)
     const fallback = await call({ post: { text: 'fail' }, translation }, 'explain')
     assert.equal(fallback.translation.status, 'unavailable')
+    assert.equal(fallback.translation.model, undefined)
     assert.equal(fallback.text.visible, 'fail')
+    const configured = await call({ post: { text: 'こんにちは @you' }, translation }, 'explain')
+    assert.equal(configured.translation.model, 'local-test')
+    assert.match(configured.text.visible, /由 local-test 翻译自日语/)
+
+    const options = { width: 140, dpr: 1, expanded: true }
+    const narrow = await call({ post: { text: 'こんにちは' }, options,
+        translation: { enabled: true, provider: 'astrbot', mode: 'translated' } })
+    const redraw = { renderToken: narrow.renderToken, translation: { text: '你好', model: 'deepseek-chat' } }
+    const narrowText = await call({ post: { text: '由 DeepSeek 翻译自日语\n你好' }, options })
+    assert.equal((await call(redraw)).image.base64, narrowText.image.base64)
+    const legacy = await call({ renderToken: narrow.renderToken, translation: { text: '你好' } }, 'explain')
+    assert.equal(legacy.text.visible, '你好')
+    assert.equal(legacy.translation.model, undefined)
 })
 
 test('poster-only videos and GIFs remain distinguishable from photos', () => {

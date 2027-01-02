@@ -62,11 +62,11 @@ function validate(body) {
     if ('options' in body && !object(body.options)) fail(400, 'INVALID_INPUT', 'options must be an object')
 }
 
-async function execute(operation, body) {
-    const key = digest(JSON.stringify([operation, body])).toString('hex')
+async function execute(operation, body, logoOffset) {
+    const key = digest(JSON.stringify([operation, body, logoOffset])).toString('hex')
     const hit = cache.get(key)
     if (hit && hit.expires > Date.now()) return hit.result
-    const { result, cacheMs = 60_000 } = await perform({ operation, body })
+    const { result, cacheMs = 60_000 } = await perform({ operation, body, logoOffset })
     if (!cacheMs) return result
     const bytes = result instanceof Uint8Array ? result.byteLength : Buffer.byteLength(JSON.stringify(result))
     if (bytes <= 4 * 1024 * 1024) {
